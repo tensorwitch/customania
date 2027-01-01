@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>customania</title>
+<link rel="icon" href="data:," />
+<style>
+  :root { color-scheme: dark; --dock-h: 34px; }
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; font: 14px/1.4 system-ui, sans-serif; }
+  #playfield { position: absolute; inset: 0 0 var(--dock-h) 0; }
+  .cm-playfield-canvas { display: block; width: 100%; height: 100%; }
+
+  /* bottom dock: thin monochrome bar — settings, beatmap search/nav, HUD */
+  #dock {
+    position: absolute; left: 0; right: 0; bottom: 0; height: var(--dock-h);
+    display: flex; align-items: center; gap: 6px; padding: 0 8px;
+    background: #000; color: #fff; border-top: 2px solid #fff;
+    font: 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .dock-btn, .dock-field { background: #000; color: #fff; border: 2px solid #fff; font: inherit; }
+  .dock-btn { padding: 1px 8px; cursor: pointer; }
+  .dock-btn:hover, .dock-btn:focus-visible, .dock-field:focus { background: #fff; color: #000; outline: none; }
+  /* starred = inverse block: state reads as shape, never a third color */
+  .dock-star.cm-starred { background: #fff; color: #000; }
+  /* copied = same inverse block: feedback reads as shape, never a third color */
+  .dock-copy.cm-copied { background: #fff; color: #000; }
+  #level-search, #level-range { flex: 0 1 160px; min-width: 64px; padding: 1px 6px; }
+  #level-range { flex-basis: 114px; }
+  .dock-field::placeholder { color: #fff; opacity: 1; }
+  .dock-name, .dock-readout { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .dock-name { max-width: 32ch; overflow: hidden; text-overflow: ellipsis; }
+  .dock-readout { flex: 0 0 auto; }
+  #boot-status { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; }
+  .dock-spacer { flex: 1 1 auto; }
+
+  /* settings overlay (slide 6): fields left, preview right */
+  #settings-root.cm-settings[hidden] { display: none; }
+  #settings-root.cm-settings {
+    position: absolute; inset: 0 0 var(--dock-h) 0; display: flex; gap: 16px; padding: 16px;
+    background: #000; overflow: auto;
+  }
+  .cm-panel, .cm-preview { border: 2px solid #fff; padding: 16px; background: #000; color: #fff; }
+  .cm-panel { flex: 1 1 480px; min-width: 310px; display: flex; flex-direction: column; gap: 8px; }
+  .cm-preview { flex: 0 1 360px; min-width: 240px; overflow-y: auto; font-size: 13px; }
+  .cm-preview canvas { width: 100%; margin-bottom: 8px; border-bottom: 1px solid #666; }
+  #setting-hint { color: #ccc; line-height: 1.65; }
+  #setting-hint, .cm-err, .cm-status { white-space: pre-line; }
+  .cm-title { margin: 0 0 12px; font-weight: 600; }
+  .cm-fields { overflow-y: auto; flex: 1; padding-right: 6px; }
+  .cm-section:not(:has(.cm-row:not([hidden]))) { display: none; }
+  .cm-section-title { margin: 12px 0 4px; padding-top: 6px; border-top: 1px solid #666; font-size: 14px; }
+  .cm-section:first-child .cm-section-title { margin-top: 0; border-top: none; }
+  .cm-row:not([hidden]) { display: grid; grid-template-columns: 9em minmax(0, 1fr) 2em; gap: 0 8px; align-items: center; margin: 3px 0; }
+  .cm-label { cursor: help; }
+  .cm-unit { color: #aaa; }
+  .cm-input { background: #000; color: #fff; border: 1px solid #666; padding: 3px 6px; font: 14px ui-monospace, monospace; min-width: 0; }
+  .cm-input:focus { outline: 1px solid #fff; }
+  .cm-palette { border-color: #fff; padding: 8px; }
+  .cm-input[aria-invalid=true] { background: #fff; color: #000; }
+  .cm-err, .cm-status { font-size: 12px; overflow-wrap: anywhere; }
+  .cm-err { grid-column: 2 / -1; font-weight: 700; }
+  .cm-status:empty, .cm-err:empty { display: none; }
+  .cm-actions, .cm-shortcuts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .cm-btn { background: #000; color: #fff; border: 2px solid #fff; padding: 3px 10px; font: inherit; cursor: pointer; }
+  .cm-btn:hover, .cm-btn:focus-visible { background: #fff; color: #000; outline: none; }
+
+  /* staz overlay: persistent grid of chart cells, visibility-toggled */
+  #stats-root.cm-stats[hidden] { display: none; }
+  #stats-root.cm-stats {
+    position: absolute; inset: 0 0 var(--dock-h) 0; display: flex; flex-direction: column; gap: 8px;
+    padding: 16px; background: #000; overflow: clip;
+  }
+  #stats-root.cm-stats:not([hidden]) ~ #dock { overflow: clip; }
+  .cm-stats-head { display: flex; flex: 0 0 auto; align-items: center; gap: 12px; }
+  .cm-stats-head .cm-title { margin: 0; }
+  .cm-stats-grid {
+    display: grid; flex: 1 1 0; min-height: 0;
+    grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+    grid-template-rows: repeat(var(--rows), minmax(0, 1fr)); gap: 8px;
+  }
+  .cm-stat-cell {
+    display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0;
+    border: 2px solid #fff; padding: 6px; background: #000; overflow: clip; container-type: size;
+  }
+  .cm-stat-cell[hidden], .cm-stat-resize[hidden] { display: none; }
+  .cm-stat-blank { border: 2px dashed #666; align-items: center; justify-content: center; }
+  .cm-stat-controls { display: flex; flex-wrap: wrap; gap: 4px; }
+  .cm-stat-remove { margin-left: auto; padding: 0 4px; }
+  .cm-stat-resizing { cursor: grabbing; user-select: none; }
+  .cm-stat-resize { border: 3px solid #fff; background: #ffffff18; z-index: 1; pointer-events: none; }
+  .cm-stat-resize.cm-blocked { border-style: dashed; opacity: 0.65; }
+  .cm-stat-select {
+    max-width: 100%; background: #000; color: #fff; border: 2px solid #fff;
+    font: 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .cm-stat-select:focus { background: #fff; color: #000; outline: none; }
+  @container (height < 84px) and (width < 130px) {
+    .cm-stat-controls { flex-wrap: nowrap; gap: 2px; }
+    .cm-stat-select { min-width: 0; padding: 0; }
+  }
+  .cm-stat-plot { position: relative; flex: 1 1 0; min-height: 0; overflow: clip; }
+  .cm-stat-canvas { display: block; width: 100%; height: 100%; background: #000; }
+  .cm-stat-cross {
+    position: absolute; inset: 0; pointer-events: none; color: #fff; font: 11px/14px ui-monospace, monospace;
+    background: linear-gradient(#fffa, #fffa) var(--x) 0 / 1px 100% no-repeat, linear-gradient(#fffa, #fffa) 0 var(--y) / 100% 1px no-repeat;
+  }
+  .cm-stat-cross span { position: absolute; white-space: nowrap; background: #000; padding: 0 2px; }
+  .cm-stat-x { bottom: 0; left: clamp(0px, var(--x) - 5ch, 100% - 10ch); width: 10ch; text-align: center; }
+  .cm-stat-y { left: 0; top: clamp(0px, var(--y) - 7px, 100% - 28px); }
+  .cm-stat-readout {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font: 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  #collection-root:not([hidden]) {
+    --ink: #fff; --edge: 1px; --rule: var(--edge) solid #555;
+    position: absolute; inset: 0 0 var(--dock-h); display: flex; flex-direction: column; padding: 10px 12px 0;
+    background: #000; color: var(--ink); font: 12px/1.3 ui-monospace, monospace; overflow: auto;
+  }
+  #collection-root:focus { outline: none; }
+  #collection-root:not([hidden]) ~ #dock { overflow: clip; }
+  #collection-root:not([hidden]) ~ #dock #level-search { flex-grow: 1; }
+  #collection-root:not([hidden]) ~ #dock :is(.dock-spacer, #fps-readout, #latency-readout) { display: none; }
+  .cm-tools { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .cm-tools strong { font: 600 15px system-ui, sans-serif; }
+  .cm-tools output { margin-right: auto; padding: 0 10px; color: #ccc; }
+  .cm-tools :is(button, input, select, summary) {
+    box-sizing: border-box; height: 25px; padding: 3px 7px; color: inherit; background: #000;
+    border: var(--edge) solid var(--ink); border-radius: 0; font: inherit; cursor: pointer;
+  }
+  .cm-tools input { cursor: text; border-color: #888; min-width: 0; width: 9ch; }
+  .cm-tools input::placeholder { color: #aaa; }
+  .cm-tools label { display: flex; align-items: center; gap: 5px; }
+  .cm-tools .wide { flex: 1 1 14ch; }
+  .cm-tools .wide input { flex: 1; }
+  .cm-tools input:invalid { border: 2px dashed var(--ink); }
+  .cm-tools details { position: relative; }
+  .cm-tools details div { position: absolute; right: 0; background: #000; border: var(--edge) solid; padding: 6px 12px; z-index: 3; }
+  .cm-tools input[type=checkbox] { width: 14px; height: 14px; accent-color: var(--ink); }
+  .cm-tools :is(button, summary):hover, .cm-tools [aria-pressed=true], .cm-tools :focus-visible { background: var(--ink); color: #000; outline: none; }
+  .cm-sheet { flex: 1; min-height: 220px; overflow: auto; overflow-anchor: none; border-top: var(--edge) solid; scroll-padding-top: var(--pinned); }
+  .cm-fixed { position: sticky; top: 0; z-index: 1; background: #000; }
+  .cm-map { display: grid; grid-template-columns: var(--columns); align-items: stretch; height: var(--row); box-sizing: border-box; line-height: calc(var(--row) - 1px); border-bottom: var(--edge) solid #292929; cursor: pointer; }
+  .cm-map > * { padding: 0 7px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
+  .cm-map button { background: none; font: inherit; color: inherit; cursor: pointer; border: 0; }
+  .cm-map .num { text-align: right; }
+  .cm-head .num { padding-inline: 4px; }
+  .cm-map .fav { padding: 0; text-align: center; font-size: 15px; }
+  .cm-map.cm-head { border-bottom: var(--rule); color: #ccc; }
+  .cm-head button { border-left: var(--rule); }
+  .cm-map:not(.cm-head):hover, .cm-map:focus-within { background: #282828; color: var(--ink); }
+  .cm-map.past { color: #aaa; }
+  .cm-map.now, .cm-map.now:hover, .cm-map.now:focus-within, .cm-head button:hover, .cm-head [aria-sort], .cm-map button.fav:hover { color: #000; background: var(--ink); }
+  .cm-map.now { font-weight: bold; }
+  .cm-map.now button { font-weight: inherit; }
+  .cm-map.now button.fav:hover { color: var(--ink); background: #000; }
+  .cm-map button:focus-visible { outline: var(--edge) solid; outline-offset: -2px; }
+  .cm-queue { position: relative; }
+  .cm-queue > div { position: absolute; width: 100%; }
+</style>
+</head>
+<body>
+  <main id="playfield"></main>
+  <div id="settings-root" hidden></div>
+  <div id="stats-root" hidden></div>
+  <section id="collection-root" aria-label="beatmap collection" tabindex="-1" hidden>
+    <div class="cm-tools">
+      <strong>collection</strong><output></output>
+      <label>queue <select name="unit"><option value="osu">.osu maps</option><option value="osz">.osz tracks</option></select></label>
+      <select name="sort" aria-label="sort queue"></select><button name="reverse" aria-label="reverse order"></button>
+      <label>end <select name="end"><option value="manual">manual</option><option value="next">auto next</option><option value="repeat">repeat</option></select></label>
+      <select name="height" aria-label="row density"><option value="20">compact</option><option value="25">standard</option><option value="32">roomy</option></select>
+      <details><summary>columns</summary><div></div></details>
+      <button name="close">close (F9)</button>
+    </div>
+    <div class="cm-tools cm-filters">
+      <button name="fav">★ starred</button>
+      <label class="wide">name <input name="name" spellcheck="false"></label>
+      <label class="wide">artist <input name="artist" spellcheck="false"></label>
+      <label>keys <input name="keys" placeholder="4" style="width:6ch"></label>
+      <label>stars <input name="stars" placeholder="2-3.5"></label>
+      <label>≤ <input name="cap" aria-label="star cap" placeholder="3.5" style="width:7ch"></label>
+      <label>notes <input name="notes" placeholder="500-"></label>
+      <label>plays <input name="plays" placeholder="0"></label>
+      <button name="clear">clear</button>
+    </div>
+    <div class="cm-sheet"><div>
+      <div class="cm-fixed"></div>
+      <div class="cm-queue"><div></div></div>
+    </div></div>
+  </section>
+  <footer id="dock">
+    <button id="open-stats" class="dock-btn" type="button">staz</button>
+    <button id="open-settings" class="dock-btn" type="button">settings</button>
+    <button id="open-collection" class="dock-btn" type="button" aria-label="collection (F9)">maps</button>
+    <input id="level-search" class="dock-field" type="text" spellcheck="false" placeholder="txt :sN-N :kN :src txt" aria-label="search beatmaps" />
+    <input id="level-range" class="dock-field" type="text" spellcheck="false" aria-label="track time range" />
+    <button id="prev-level" class="dock-btn" type="button" aria-label="previous beatmap">&#8249;</button>
+    <button id="next-level" class="dock-btn" type="button" aria-label="next beatmap">&#8250;</button>
+    <button id="star-level" class="dock-btn dock-star" type="button" aria-label="star current beatmap" aria-pressed="false">&#9733;</button>
+    <button id="copy-path" class="dock-btn dock-copy" type="button" aria-label="copy beatmap file path" title="copy beatmap file path">&#10697;</button>
+    <span id="level-details" class="dock-readout"></span>
+    <span id="level-name" class="dock-name"></span>
+    <span class="dock-spacer"></span>
+    <span id="time-readout" class="dock-readout" title="elapsed / total time">--:--:--/--:--</span>
+    <span id="popularity-readout" class="dock-readout" title="plays as % of the most-played archive">--%</span>
+    <span id="fps-readout" class="dock-readout">-- fps</span>
+    <span id="latency-readout" class="dock-readout">-- ms</span>
+    <span id="boot-status" class="dock-readout" aria-live="polite"></span>
+  </footer>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
